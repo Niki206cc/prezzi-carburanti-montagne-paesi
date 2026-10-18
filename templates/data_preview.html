@@ -21,20 +21,23 @@
       <div><small>Rilevazioni utilizzabili</small><strong>{{rows|length}}</strong></div>
       <div><small>Escluse perché vecchie</small><strong>{{dataset.stats.rows_stale}}</strong></div>
       <div><small>Non valide</small><strong>{{dataset.stats.rows_invalid}}</strong></div>
+      <div><small>Rilevazioni escluse</small><strong>{{dataset.stats.rows_excluded}}</strong></div>
     </div>
     <p><strong>Dataset prezzi MIMIT:</strong> {{dataset.price_date.strftime('%d/%m/%Y')}}</p>
     <p><strong>Dataset impianti MIMIT:</strong> {{dataset.anagrafica_date.strftime('%d/%m/%Y')}}</p>
     <p><strong>Limite applicato:</strong> sono mostrate soltanto le rilevazioni successive al {{dataset.cutoff.strftime('%d/%m/%Y alle %H:%M')}}.</p>
+    <p><strong>Distributori esclusi:</strong> {{excluded_count}}. Per riattivarli torna al pannello principale.</p>
   </section>
   <section>
     <h2>Rilevazioni che possono entrare nell'articolo</h2>
     <div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Provincia</th><th>Carburante</th><th>Prezzo</th><th>Modalità</th><th>Impianto</th><th>Comune</th><th>Ultima rilevazione MIMIT</th><th>Mappa</th></tr></thead>
+      <thead><tr><th>Provincia</th><th>Carburante</th><th>Prezzo</th><th>Modalità</th><th>Impianto</th><th>Comune</th><th>Ultima rilevazione MIMIT</th><th>Mappa</th><th>Gestione</th></tr></thead>
       <tbody>{% for row in rows %}<tr>
         <td>{{row.province}}</td><td>{{row.fuel}}</td><td><strong>{{'%.3f'|format(row.price)|replace('.', ',')}} €</strong></td>
         <td>{{'self' if row.self else 'servito'}}</td><td>{{row.name or row.brand or row.manager or 'Distributore'}}</td>
         <td>{{row.city}}</td><td>{{row.updated.strftime('%d/%m/%Y %H:%M')}}</td>
         <td><a href="{{maps_url(row)}}" target="_blank" rel="noopener noreferrer">Apri</a></td>
+        <td><form method="post" action="{{url_for('exclude_station')}}" onsubmit="return confirm('Escludere questo distributore da tutti i prossimi articoli?')"><input type="hidden" name="station_id" value="{{row.id}}"><input type="hidden" name="name" value="{{row.name}}"><input type="hidden" name="brand" value="{{row.brand}}"><input type="hidden" name="address" value="{{row.address}}"><input type="hidden" name="city" value="{{row.city}}"><input type="hidden" name="province" value="{{row.province}}"><button class="danger compact">Escludi</button></form></td>
       </tr>{% endfor %}</tbody>
     </table></div>
   </section>
