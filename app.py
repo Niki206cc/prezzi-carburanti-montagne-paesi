@@ -15,7 +15,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, url_for
 from PIL import Image, ImageDraw, ImageFont
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("DATA_DIR", BASE_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -57,6 +57,7 @@ def load_state():
         "last_publish": None, "last_url": None, "last_error": None,
         "image_x": 50, "image_y": 73, "font_size": 62,
         "text_color": "#ffffff", "stroke_color": "#000000", "stroke_width": 2,
+        "excluded_stations": {},
     }
     if STATE_FILE.exists():
         try:
@@ -82,6 +83,11 @@ def download_csv(url):
 
 
 def fetch_data():
+    state = load_state()
+    excluded_stations = state.get("excluded_stations", {})
+    if isinstance(excluded_stations, list):
+        excluded_stations = {str(station_id): {} for station_id in excluded_stations}
+    excluded_ids = {str(station_id) for station_id in excluded_stations}
     anag_date, anag_rows = download_csv(ANAG_URL)
     stations = {}
     for row in anag_rows:
@@ -99,7 +105,8 @@ def fetch_data():
     # devono far rientrare nell'articolo prezzi comunicati oltre una settimana fa.
     cutoff = datetime.now(TZ).replace(tzinfo=None) - timedelta(days=MAX_PRICE_AGE_DAYS)
     records = []
-    stats = {"rows_total": 0, "rows_local": 0, "rows_stale": 0, "rows_invalid": 0}
+    stats = {"rows_total": 0, "rows_local": 0, "rows_stale": 0, "rows_invalid": 0,
+             "rows_excluded": 0}
     accepted = {x[0].lower(): x for x in FUELS}
     for row in price_rows:
         stats["rows_total"] += 1
@@ -108,6 +115,9 @@ def fetch_data():
         if not station or fuel.lower() not in accepted:
             continue
         stats["rows_local"] += 1
+        if station["id"] in excluded_ids:
+            stats["rows_excluded"] += 1
+            continue
         try:
             updated = datetime.strptime(row["dtComu"].strip(), "%d/%m/%Y %H:%M:%S")
             price = float(row["prezzo"].replace(",", "."))
@@ -305,6 +315,8 @@ def scheduled_job():
 @app.get("/")
 def dashboard():
     state = load_state(); configured = all(os.getenv(x) for x in ("WP_URL", "WP_USERNAME", "WP_APP_PASSWORD"))
+    if isinstance(state.get("excluded_stations"), list):
+        state["excluded_stations"] = {str(station_id): {} for station_id in state["excluded_stations"]}
     return render_template("index.html", version=VERSION, state=state, configured=configured,
                            has_image=BASE_IMAGE.exists(), now=datetime.now(TZ))
 
@@ -324,7 +336,8 @@ def data_preview():
         dataset = fetch_data()
         rows = sorted(dataset["records"],
                       key=lambda row: (row["province"], row["fuel"], row["price"], -row["updated"].timestamp()))
-        return render_template("data_preview.html", dataset=dataset, rows=rows, now=datetime.now(TZ), maps_url=maps_url)
+        return render_template("data_preview.html", dataset=dataset, rows=rows, now=datetime.now(TZ),
+                               maps_url=maps_url, excluded_count=len(load_state().get("excluded_stations", {})))
     except Exception as exc:
         flash(f"Dati MIMIT non disponibili: {exc}", "error")
         return redirect(url_for("dashboard"))
@@ -363,6 +376,42 @@ def settings():
         scheduler.reschedule_job("daily_fuel", trigger="cron", day_of_week="mon-sun", hour=parsed.hour, minute=parsed.minute, timezone=TZ)
         flash("Impostazioni salvate e orario aggiornato", "success")
     except Exception as exc: flash(f"Impostazioni non valide: {exc}", "error")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/stations/exclude")
+def exclude_station():
+    state = load_state()
+    station_id = request.form.get("station_id", "").strip()
+    if not station_id:
+        flash("Impossibile identificare il distributore", "error")
+        return redirect(url_for("data_preview"))
+    excluded = state.get("excluded_stations", {})
+    if isinstance(excluded, list):
+        excluded = {str(item): {} for item in excluded}
+    excluded[station_id] = {
+        "name": request.form.get("name", "").strip() or "Distributore",
+        "brand": request.form.get("brand", "").strip(),
+        "address": request.form.get("address", "").strip(),
+        "city": request.form.get("city", "").strip(),
+        "province": request.form.get("province", "").strip(),
+    }
+    state["excluded_stations"] = excluded
+    save_state(state)
+    flash("Distributore escluso da classifiche, anteprima e pubblicazione", "success")
+    return redirect(url_for("data_preview"))
+
+
+@app.post("/stations/<station_id>/restore")
+def restore_station(station_id):
+    state = load_state()
+    excluded = state.get("excluded_stations", {})
+    if isinstance(excluded, list):
+        excluded = {str(item): {} for item in excluded}
+    removed = excluded.pop(str(station_id), None)
+    state["excluded_stations"] = excluded
+    save_state(state)
+    flash("Distributore riattivato" if removed is not None else "Distributore già attivo", "success")
     return redirect(url_for("dashboard"))
 
 
