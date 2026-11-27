@@ -2,6 +2,9 @@ services:
   carburanti:
     build: .
     container_name: prezzi-carburanti-montagne-paesi
+    # limite di memoria: se lo supera il container si riavvia invece di saturare lo swap del Raspberry
+    mem_limit: 192m
+    memswap_limit: 256m   # RAM + swap massimi
     restart: unless-stopped
     ports:
       - "8087:8080"
